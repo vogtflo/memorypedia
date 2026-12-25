@@ -1,0 +1,5 @@
+{
+  "name": "memorypedia",
+  "owner": { "name": "vogtflo" },
+  "plugins": [{ "name": "memorypedia", "source": "./plugin", "description": "Shared memory for Claude Code sessions, readable like a wiki." }]
+}

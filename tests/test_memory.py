@@ -1,0 +1,143 @@
+"""Run: python3 tests/test_memory.py"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "plugin/scripts"
+
+
+def run(home, script):
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "PYTHONUSERBASE": site, "MEMORYPEDIA_WAIT": "1"}
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    done = subprocess.run([sys.executable, str(SCRIPTS / script)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+import site as _site
+
+site = _site.getuserbase()
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp)
+    memory = home / "agent-memory"
+
+    out = run(home, "memory_care.py")  # first start on an empty home
+    assert "Shared memory index" in out and "failed" not in out, out
+    assert "cleanup is due" not in out
+    assert (memory / "site/memorypedia.html").exists()
+
+    (home / "code/done").mkdir(parents=True)
+    (home / "code/web").mkdir()
+    (home / "mirror").mkdir()
+    (memory / "sources").mkdir()
+    (memory / "sources/a.pdf").write_text("x")
+    (memory / "config.json").write_text('{"projects_dir": "~/code", "mirror": "~/mirror"}')
+    (memory / "project-done.md").write_text("About the web. `~/code/done` [[nowhere]]\n")
+    (memory / "index.md").write_text("- [p](project-done.md)\n- [gone](gone.md)\n")
+
+    out = run(home, "memory_care.py")
+    assert "missing page: gone.md" in out and "[[nowhere]]" in out, out
+    assert "code/web" in out and "code/done" not in out, out
+    (memory / "sources/a.pdf").unlink()
+    run(home, "memory_care.py")
+    assert (home / "mirror/memorypedia/agent-memory/sources/a.pdf").read_text() == "x"
+
+    (archive,) = (home / ".claude/backups/memory-auto").glob("*")
+    with tarfile.open(archive) as tar:
+        assert "agent-memory/index.md" in tar.getnames()
+
+    # The server opens a cited document with the default program.
+    if sys.platform.startswith("linux"):
+        (memory / "sources/b.pdf").write_text("x")
+        (memory / "cite.md").write_text("A[^1]\n\n[^1]: [B](<~/agent-memory/sources/b.pdf>)\n")
+        fake, log = home / "bin", home / "opened"
+        fake.mkdir()
+        (fake / "xdg-open").write_text(f'#!/bin/sh\necho "$1" >> "{log}"\n')
+        (fake / "xdg-open").chmod(0o755)
+        env = {**os.environ, "HOME": str(home), "PYTHONUSERBASE": site, "PATH": f"{fake}:{os.environ['PATH']}"}
+        server = subprocess.Popen([sys.executable, str(SCRIPTS / "memorypedia.py"), "--serve"], env=env)
+        try:
+            state = memory / "site/.server"
+            for _ in range(100):
+                if state.exists() and state.read_text():
+                    break
+                time.sleep(0.1)
+            url = json.loads(state.read_text())["url"]
+            text = urllib.request.urlopen(url).read().decode()
+            key = re.search(r'href="open/([0-9a-f]+)"', text)[1]
+            assert urllib.request.urlopen(urllib.request.Request(f"{url}open/{key}", method="POST")).status == 204
+            for bad in (f"{url}open/nothing", url.rsplit("/", 2)[0] + "/wrong/"):
+                try:
+                    urllib.request.urlopen(urllib.request.Request(bad, method="POST"))
+                    raise AssertionError(bad)
+                except urllib.error.HTTPError as err:
+                    assert err.code == 404
+            for _ in range(50):
+                if log.exists():
+                    break
+                time.sleep(0.1)
+            assert log.read_text().strip().endswith("b.pdf")
+        finally:
+            server.terminate()
+            server.wait()
+    # Findings of the release review.
+    (memory / "config.json").write_text('{"repos": "~", "mirror": "~/agent-memory/sources"}')
+    (memory / "project-notes-index.md").write_text("my own page")
+    (home / ".claude/projects/x/memory").mkdir(parents=True)
+    (home / ".claude/projects/x/memory/n.md").write_text("note")
+    (memory / "index.md").write_bytes("Z\u00fcrich".encode("latin-1") + b"\r\n" + b"x" * 20000)
+    (home / "docs").mkdir()
+    (home / "docs/a.docx").write_text("x")
+    (memory / "p.md").write_text("---\nupdated: <script>/*\n---\nA[^1]\n\n[^1]: [Design document](<~/docs/a.docx>)\n")
+    run(home, "memory_care.py")
+    out = run(home, "memory_care.py")  # errors of the background step show one start later
+    assert len(out) < 10000 and "too long" in out and "own page" in out and "outside" in out, out
+    assert (memory / "project-notes-index.md").read_text() == "my own page"
+    assert (memory / "index.md").read_bytes().startswith(b"Z\xfcrich\r\n")
+    assert not (memory / "sources-repo-documents.md").exists()
+    text = (memory / "site/memorypedia.html").read_text()
+    assert "<script>/*" not in text and "Design document" in text and "docs/a.docx" in text
+    (memory / "project-notes-index.md").unlink()
+    (memory / "config.json").write_text('{"mirror": ["~/m"]}')
+    assert "must be a path" in run(home, "memory_care.py")
+    (memory / "config.json").write_text("{bad")
+    assert "not valid" in run(home, "memory_care.py")
+    run(home, "memory_care.py")
+    out = run(home, "memory_care.py")
+    assert "failed" not in out, out
+
+    # Weekly cleanup: once when due, then claimed.
+    os.utime(memory / ".last-cleanup", (0, 0))
+    (memory / ".cleanup-claimed").unlink(missing_ok=True)
+    assert "cleanup is due" in run(home, "memory_care.py")
+    assert "cleanup is due" not in run(home, "memory_care.py")
+
+    # Bad citation, equal project names, removed repos, wrong config types.
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(home))
+    for name in (f"{slug}-x", f"{slug}-Documents-x"):
+        (home / ".claude/projects" / name / "memory").mkdir(parents=True)
+        (home / ".claude/projects" / name / "memory/same.md").write_text("n")
+    (memory / "bad.md").write_text("A[^1]\n\n[^1]: [x](<~nouser/file.pdf>)\n")
+    (home / "code/r/node_modules").mkdir(parents=True)
+    (home / "code/r/a.md").write_text("# Kept")
+    (home / "code/r/node_modules/b.md").write_text("# Skipped")
+    (memory / "config.json").write_text('{"repos": ["~/code/r", 5]}')
+    run(home, "memory_care.py")
+    listing = (memory / "sources-repo-documents.md").read_text()
+    assert "Kept" in listing and "Skipped" not in listing
+    text = (memory / "site/memorypedia.html").read_text()
+    assert '<article id="x/same"' in text and '<article id="Documents-x/same"' in text
+    (memory / "config.json").write_text('{"projects_dir": 5, "inbox": 5}')
+    out = run(home, "memory_care.py")
+    assert "failed" not in out, out
+    assert "Kept" not in (memory / "sources-repo-documents.md").read_text()
+print("ok")

@@ -189,4 +189,26 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "<img src=" not in html and ">short name</a>" in html and 'class="red">bin' not in html
     if os.name == "posix":
         assert out_file.stat().st_mode & 0o777 == 0o600
+
+    # Second audit: more secret forms, normal words, code blocks, many sessions.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(SCRIPTS))
+    from sessions import clean
+
+    for said in ("clientSecret=x9x9x9", "accessToken: x9x9x9", "**Password:** x9x9x9", "**Password**: x9x9x9", "password is: x9x9x9", "mysql --password x9x9x9"):
+        assert "x9x9x9" not in clean(said, 500), said
+    for said in ("risk-assessment-procedure", "disk-usage-report-2026", "task_notification_handler", "npm i react@18.3.1", "```sh\n# a comment\n```"):
+        assert clean(said, 500) == said, clean(said, 500)
+    cut = clean("```sh\n" + "echo x\n" * 500 + "```", 100)
+    assert cut.endswith("\n```") and cut.count("```") == 2, cut
+    assert clean("## Head", 500) == "**Head**"
+
+    (memory / "index.md").write_text("- [c](c.md)\n")
+    (memory / "c.md").write_text("```toml\n[[bin]]\n```\n")
+    assert "[[bin]]" not in run(home, "memory_care.py")
+    for i in range(205):
+        (memory / f"sessions/session-z{i:03d}.md").write_text(f"---\ntype: session\nproject: p\nupdated: 2030-01-01\n---\nx\n")
+    (memory / "config.json").write_text('{"sessions": true}')
+    run(home, "memorypedia.py")
+    assert (memory / "site/memorypedia.html").read_text().count('<article id="Sessions/') == 200
 print("ok")

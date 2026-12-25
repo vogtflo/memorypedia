@@ -353,10 +353,17 @@ onkeydown=ev=>{if(ev.key==='/'&&document.activeElement!==q){ev.preventDefault();
 """
 
 
+MAX_SESSIONS = 200
+
+
 def page(docs=None):
     """The whole reader as HTML. With `docs`, links open through the server and are collected there."""
     pages = [read(g, f) for g, files in sources() for f in files if f.name not in ("MEMORY.md", "index.md") and f.is_file()]
     pages.sort(key=lambda p: (p["cat"][0] == "Projects", p["cat"], p["title"]))
+    # shortcut: one HTML file, so older sessions are left out of it
+    newest = sorted((p for p in pages if p["group"] == "Sessions"), key=lambda p: p["date"], reverse=True)
+    old = {p["id"] for p in newest[MAX_SESSIONS:]}
+    pages = [p for p in pages if p["id"] not in old]
     missing = []
     edges = connect(pages)
     notes_ = [p for p in pages if p["group"] != "Sessions"]

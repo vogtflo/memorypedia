@@ -52,7 +52,9 @@ All are optional, in `~/agent-memory/config.json`:
 | `sessions` | `true` writes one page for each session to `~/agent-memory/sessions/`, with your prompts and the final answers. Off by default. |
 | `skip_projects` | Projects whose sessions are left out. |
 
-If you switch `sessions` off or add a project to `skip_projects`, the wiki and the copy ignore those pages. The files in `~/agent-memory/sessions/` and older copies in `mirror` stay until you delete them.
+If you switch `sessions` off or add a project to `skip_projects`, the wiki and the copy ignore those pages. The files in `~/agent-memory/sessions/` and older copies in `mirror` stay until you delete them. A deleted session page comes back at the next start while Claude Code still has the transcript. To keep it out, use `skip_projects`.
+
+The wiki shows the newest 200 sessions. Older pages stay as files.
 
 Session pages mask common forms of passwords, tokens, emails and phone numbers. The masking works with text patterns and **can miss things**. With `mirror`, the session pages are copied too.
 

@@ -11,12 +11,13 @@ import settings
 OUT = settings.W / "sessions"
 SECRET = [
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*|\Z)", "[private key]"),
-    (r"(?:sk|gh[pousr]|github_pat|glpat|xox[abp])[-_][A-Za-z0-9_-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}", "[secret]"),
+    (r"(?<![A-Za-z0-9])(?:sk|gh[pousr]|github_pat|glpat|xox[abp])[-_][A-Za-z0-9_-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}", "[secret]"),
     (r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.-]{10,}", "[secret]"),
     (r"(?i)\b(bearer\s+)[\w.~+/=-]{16,}", r"\1[secret]"),
     (r"(://)[^/\s:@]+:[^/\s@]+@", r"\1[secret]@"),
-    (r"""(?i)((?<![a-z])(?:password|passwort|passwd|pwd|token|secret|api[_-]?key|access[_-]?key)(?:[_-]\w+)?["']?(?:\s*[:=]\s*|\s+is\s+))(?!\[)(?:"[^"\n]*"|'[^'\n]*'|\S+)""", r"\1[secret]"),
-    (r"[\w.+-]+@[\w-]+\.[\w.]{2,}", "[email]"),
+    (r"""(?i)((?:password|passwort|passwd|pwd|token|secret|api[_-]?key|access[_-]?key)(?:[_-]\w+)?["'*`]{0,3}(?:\s*[:=]\s*|\s+is(?:\s*:)?\s+)(?:[*_]{1,3}\s+)?)(?!\[)(?:"[^"\n]*"|'[^'\n]*'|\S+)""", r"\1[secret]"),
+    (r"(?i)(--(?:password|passwd|token|secret|api[_-]?key|access[_-]?key)[ \t]+)(?![-\[])\S+", r"\1[secret]"),
+    (r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}", "[email]"),
     (r"\+\d[\d ()/-]{8,}\d", "[phone]"),
 ]
 LONG = re.compile(r"[A-Za-z0-9+/_=-]{40,}")
@@ -36,8 +37,20 @@ def clean(text, limit):
         text = re.sub(pattern, new, text)
     text = LONG.sub(long_string, text)
     text = text.replace("[[", "[ [").replace("[^", "[ ^")
-    text = re.sub(r"^#{1,6}\s+(.*)$", r"**\1**", text, flags=re.M).strip()
-    return text if len(text) <= limit else text[:limit].rstrip() + " …"
+    text = text.strip()
+    if len(text) > limit:
+        text = text[:limit].rstrip() + " …"
+    fence, lines = "", []
+    for line in text.split("\n"):
+        mark = re.match(r"\s*(`{3,}|~{3,})", line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and line.strip().startswith(fence) and line.strip() == mark[1]:
+            fence = ""
+        elif not fence:
+            line = re.sub(r"^#{1,6}\s+(.*)$", r"**\1**", line)
+        lines.append(line)
+    return "\n".join(lines + ([fence] if fence else []))
 
 
 def turns(path):

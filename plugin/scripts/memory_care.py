@@ -122,7 +122,7 @@ def check():
         found += [f"{index} lists a missing page: {s}.md" for s in sorted(listed - here)]
     for p in pages:
         text = read(p)
-        found += [f"dead link [[{s}]] in {p}" for s in sorted(set(re.findall(r"\[\[([\w-]+)(?:\|[^\]]+)?\]\]", re.sub(r"`[^`\n]*`", "", text))) - stems)]
+        found += [f"dead link [[{s}]] in {p}" for s in sorted(set(re.findall(r"\[\[([\w-]+)(?:\|[^\]]+)?\]\]", re.sub(r"(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1|`[^`\n]*`", "", text))) - stems)]
         for target in LINK.findall(text):
             cited.add(H / target)
             if not (H / target).exists():

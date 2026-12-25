@@ -8,6 +8,14 @@ A shared memory for Claude Code. What one session learns, the next one knows. Yo
 - A wiki with Wikipedia-like articles: contents, links in the text, link previews, footnote sources, search and a graph. Open it with `/wiki` or the button above the prompt.
 - Optional: one page for each past session.
 
+An article with links, a fact box and its sessions (made-up example):
+
+![An article in Memorypedia](docs/wiki-article.png)
+
+The main page with the graph of all pages:
+
+![The main page with the page graph](docs/wiki-main.png)
+
 ## Install
 
 You need Python 3.9 or newer as `python3`, and the package `markdown-it-py`:

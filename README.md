@@ -64,6 +64,23 @@ The wiki opens in your default browser, or in the one that `BROWSER` names. Cite
 - Text in the memory reaches all later sessions. Read what Claude saves from web pages and documents.
 - The weekly backup holds only the Markdown pages and project notes, on the same disk. It does not hold `sources/`. Set `mirror` for a second copy of everything.
 
+## Uninstall
+
+In Claude Code:
+
+```
+/plugin uninstall memorypedia@memorypedia
+/plugin marketplace remove memorypedia
+```
+
+Your data stays. Delete these folders yourself if you do not want it:
+
+- `~/agent-memory`: your pages, session pages, settings and the built wiki.
+- `~/.claude/backups/memory-auto`: the weekly backups.
+- the `memorypedia` folder inside your `mirror` folder.
+
+A wiki server that still runs stops after 12 idle hours.
+
 ## License
 
 MIT

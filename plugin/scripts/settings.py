@@ -48,3 +48,21 @@ def project_name(memory_dir):
     if short != rest.strip("-") and (memory_dir.parent.parent / f"{home}-{short}" / "memory").is_dir():
         short = rest.strip("-")  # ~/x and ~/Documents/x need two names
     return short or "home"
+
+
+def skipped(config, project):
+    value = config.get("skip_projects", [])
+    names = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return any(isinstance(n, str) and n in project for n in names)
+
+
+def session_pages(config):
+    """Session pages that the settings allow. Excluded ones are neither shown nor copied."""
+    if config.get("sessions") is not True:
+        return []
+    found = []
+    for page in sorted((W / "sessions").glob("*.md")):
+        m = re.search(r"^project: (.+)$", page.read_text(encoding="utf-8", errors="replace"), re.M)
+        if not (m and skipped(config, m[1])):
+            found.append(page)
+    return found

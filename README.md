@@ -5,7 +5,8 @@ A shared memory for Claude Code. What one session learns, the next one knows. Yo
 - Markdown pages in `~/agent-memory`, loaded at each session start.
 - A check for dead links, missing files and pages that are not in the index.
 - A weekly local backup, and an order to clean up the memory once a week.
-- A wiki page with search, footnote sources and a graph: `/wiki` or the button above the prompt.
+- A wiki with Wikipedia-like articles: contents, links in the text, link previews, footnote sources, search and a graph. Open it with `/wiki` or the button above the prompt.
+- Optional: one page for each past session.
 
 ## Install
 
@@ -21,6 +22,8 @@ In Claude Code:
 /plugin install memorypedia@memorypedia
 ```
 
+Then run `/memorypedia:setup`. It checks the requirements, asks for the settings and opens the wiki. Restart Claude Code first if the command is not there.
+
 The button and `/wiki` need mods (Claude Code 2.1.287 or newer in the terminal). The memory works without them.
 
 Tested on Linux only. macOS and Windows are not tested.
@@ -34,7 +37,9 @@ All are optional, in `~/agent-memory/config.json`:
   "projects_dir": "~/code",
   "repos": ["~/code/my-repo"],
   "inbox": "~/memory-inbox",
-  "mirror": "~/Dropbox/backup"
+  "mirror": "~/Dropbox/backup",
+  "sessions": true,
+  "skip_projects": ["client-work"]
 }
 ```
 
@@ -44,6 +49,12 @@ All are optional, in `~/agent-memory/config.json`:
 | `repos` | List the Markdown and LaTeX documents of these repositories in the memory. |
 | `inbox` | Report files that wait there to be filed. |
 | `mirror` | Copy the memory into this folder, for example a cloud folder. Nothing is deleted there. This includes the project notes of **all** your projects. |
+| `sessions` | `true` writes one page for each session to `~/agent-memory/sessions/`, with your prompts and the final answers. Off by default. |
+| `skip_projects` | Projects whose sessions are left out. |
+
+If you switch `sessions` off or add a project to `skip_projects`, the wiki and the copy ignore those pages. The files in `~/agent-memory/sessions/` and older copies in `mirror` stay until you delete them.
+
+Session pages mask common forms of passwords, tokens, emails and phone numbers. The masking works with text patterns and **can miss things**. With `mirror`, the session pages are copied too.
 
 The wiki opens in your default browser, or in the one that `BROWSER` names. Cited documents open in your default program for that file type. For this, a small server runs on `127.0.0.1` behind a secret address, and stops after 12 idle hours. On a shared computer, other users can possibly see that address in the process list.
 

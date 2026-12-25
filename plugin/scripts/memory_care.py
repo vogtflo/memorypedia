@@ -24,6 +24,8 @@ RULES = """# Shared memory (~/agent-memory)
 - One topic per page, with frontmatter `title`, `description`, `type`, `updated`, `category` (`Area / Topic`) and `depends` (page names). Add one line to `index.md`.
 - Update a page before you create one. Cite files as `[^key]`, with `[^key]: [label](<~/path>)` at the end.
 - Before you report a task as done, save new findings and decisions that a later session needs.
+- Write pages like Wikipedia articles (`type: article`): prose, subject in bold first, `##` sections, `[[page|shown text]]` links in the sentences, `Main article: [[page]]` under a section with its own page, `infobox: Key=Value; Key=Value` and `sessions: <project>` in the frontmatter.
+- When a page is new or changes, update the article that leads to it. A topic with several pages gets an overview article.
 - Open a page only when it is relevant. The index follows.
 """
 
@@ -120,7 +122,7 @@ def check():
         found += [f"{index} lists a missing page: {s}.md" for s in sorted(listed - here)]
     for p in pages:
         text = read(p)
-        found += [f"dead link [[{s}]] in {p}" for s in sorted(set(re.findall(r"\[\[([\w-]+)\]\]", text)) - stems)]
+        found += [f"dead link [[{s}]] in {p}" for s in sorted(set(re.findall(r"\[\[([\w-]+)(?:\|[^\]]+)?\]\]", re.sub(r"`[^`\n]*`", "", text))) - stems)]
         for target in LINK.findall(text):
             cited.add(H / target)
             if not (H / target).exists():
@@ -167,7 +169,7 @@ def mirror():
         raise RuntimeError("mirror must be outside ~/agent-memory")
     if not root.is_dir():
         raise RuntimeError(f"{root} is missing, nothing was copied")
-    files = [(p, Path("agent-memory") / p.relative_to(W)) for p in [*W.glob("*.md"), *(W / "sources").rglob("*")]]
+    files = [(p, Path("agent-memory") / p.relative_to(W)) for p in [*W.glob("*.md"), *(W / "sources").rglob("*"), *settings.session_pages(settings.load())]]
     files += [(p, Path("project-notes") / d.parent.name / p.name) for d in project_notes() for p in d.glob("*.md")]
     files += [(p, Path("archives") / p.name) for p in BACKUPS.glob("*.tgz")]
     for src, rel in files:
@@ -217,15 +219,21 @@ def cleanup_order():
     elif age(STAMP) > 7 * 86400 and age(CLAIM) > 86400:  # claim: only one session a day gets the order
         CLAIM.touch()
         return (f"Weekly memory cleanup is due (backups are in {BACKUPS}). After the user's task, without waiting to be asked: "
-                "merge duplicates, check all pages and project notes for outdated or contradicting facts (keep the newer or better sourced one, say which), "
+                "merge duplicates, keep the articles in step with their subpages, check all pages and project notes for outdated or contradicting facts (keep the newer or better sourced one, say which), "
                 "leave pages with `updated: auto` as they are, fix the findings above, tell the user what changed, "
                 f"ask before you delete a page, then run: touch {shlex.quote(str(STAMP))}")
+
+
+def export_sessions():
+    run = subprocess.run([sys.executable, "-E", str(Path(__file__).with_name("sessions.py"))], capture_output=True, text=True)
+    if run.returncode:
+        raise RuntimeError((run.stderr.strip().splitlines() or ["unknown error"])[-1])
 
 
 def background():
     """Slow work, outside the session start. Errors are shown at the next start."""
     errors = []
-    for name, fn in (("mirror", mirror), ("page build", build)):
+    for name, fn in (("session pages", export_sessions), ("mirror", mirror), ("page build", build)):
         try:
             fn()
         except Exception as err:
@@ -244,6 +252,7 @@ def start_background():
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    new = not (W / "index.md").exists()
     step("setup", ensure_memory)
     step("config", check_config)
     step("backup", backup)
@@ -251,6 +260,8 @@ def main():
     step("notes index", index_notes)
     found = step("check", check, [])
     out = [RULES]
+    if new:
+        out.append("This is the first start of Memorypedia. Tell the user that they can run /memorypedia:setup to choose the optional features.")
     if found:
         out.append("Shared memory check found:\n" + "\n".join(f"- {f[:200]}" for f in found[:15]))
         if len(found) > 15:

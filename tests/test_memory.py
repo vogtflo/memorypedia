@@ -33,6 +33,8 @@ with tempfile.TemporaryDirectory() as tmp:
     out = run(home, "memory_care.py")  # first start on an empty home
     assert "Shared memory index" in out and "failed" not in out, out
     assert "cleanup is due" not in out
+    assert "/memorypedia:setup" in out
+    assert "/memorypedia:setup" not in run(home, "memory_care.py")
     assert (memory / "site/memorypedia.html").exists()
 
     (home / "code/done").mkdir(parents=True)
@@ -140,4 +142,51 @@ with tempfile.TemporaryDirectory() as tmp:
     out = run(home, "memory_care.py")
     assert "failed" not in out, out
     assert "Kept" not in (memory / "sources-repo-documents.md").read_text()
+
+    # Articles, and session pages only when switched on.
+    log = home / ".claude/projects" / f"{slug}-x" / "0123456789.jsonl"
+    log.write_text(json.dumps({"type": "user", "timestamp": "2026-01-02T00:00:00Z", "message": {"content": "my password is hunter2 and a@b.ch [[no]]"}}) + "\n"
+                   + json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}) + "\n")
+    (memory / "art.md").write_text("---\ntype: article\ninfobox: Key=Val\nsessions: x\n---\n**Art** links to [[cite|a source page]].\n\nMain article: [[cite]]\n")
+    (memory / "config.json").write_text("{}")
+    run(home, "memory_care.py")
+    assert not (memory / "sessions").exists()
+    (memory / "config.json").write_text('{"sessions": true, "mirror": "~/mirror"}')
+    run(home, "memory_care.py")
+    run(home, "memory_care.py")
+    (session,) = (memory / "sessions").glob("*.md")
+    text = session.read_text()
+    assert "hunter2" not in text and "a@b.ch" not in text and "[[no]]" not in text and "done" in text
+    assert (home / "mirror/memorypedia/agent-memory/sessions" / session.name).exists()
+    html = (memory / "site/memorypedia.html").read_text()
+    assert ">a source page</a>" in html and 'class="hatnote"' in html and "<th>Key</th><td>Val</td>" in html and "Sessions/session-01234567" in html
+    (memory / "config.json").write_text('{"sessions": true, "skip_projects": "x"}')
+    # Excluded pages that exist already are neither shown nor copied.
+    (home / "mirror2").mkdir()
+    (memory / "config.json").write_text('{"sessions": true, "skip_projects": "x", "mirror": "~/mirror2"}')
+    run(home, "memory_care.py")
+    assert "session-01234567" not in (memory / "site/memorypedia.html").read_text()
+    assert not (home / "mirror2/memorypedia/agent-memory/sessions").exists()
+    session.unlink()
+    run(home, "memory_care.py")
+    assert not list((memory / "sessions").glob("*.md"))
+
+    # Audit findings: secrets, titles, bad characters, file mode, fact box, code blocks.
+    secrets_ = ["hunter2", "hunter3", "hunter4", "AKI" "AABCDEFGHIJKLMNOP", "glp" "at-abcdefghij1234567890", "c@d.ch", "Zm9vYmFy" * 6, "pa55word"]
+    path = "/home/someone/Documents/memorypedia/plugin/scripts/memory_care.py"
+    said = 'DB_PASSWORD=hunter2 {"password": "hunter3"} PWD: \'hunter4\' ' + " ".join(secrets_[3:5]) + f" {secrets_[6]} https://u:pa55word@host/x {path} \udcff"
+    (log.parent / "11111111.jsonl").write_text(json.dumps({"type": "ai-title", "aiTitle": "c@d.ch <img src=y>"}) + "\n"
+                                              + json.dumps({"type": "user", "message": {"content": said}}) + "\n")
+    (memory / "evil.md").write_text("---\ntitle: <img src=x>\n---\nx\n")
+    (memory / "art.md").write_text("---\ninfobox: K=[[cite|short name]]\n---\n[[evil]] [[session-11111111]]\n\n```toml\n[[bin]]\n```\n")
+    (memory / "config.json").write_text('{"sessions": true}')
+    run(home, "memory_care.py")
+    text = (memory / "sessions/session-11111111.md").read_text()
+    assert not [s for s in secrets_ if s in text], text
+    assert path in text
+    out_file = memory / "site/memorypedia.html"
+    html = out_file.read_text().split("<script>const")[0]
+    assert "<img src=" not in html and ">short name</a>" in html and 'class="red">bin' not in html
+    if os.name == "posix":
+        assert out_file.stat().st_mode & 0o777 == 0o600
 print("ok")

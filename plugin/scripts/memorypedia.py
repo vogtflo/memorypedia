@@ -33,9 +33,13 @@ e = html.escape
 
 
 def sources():
-    yield "Shared", settings.W
+    yield "Sessions", settings.session_pages(settings.load())
+    yield "Shared", sorted(settings.W.glob("*.md"))
     for d in sorted((settings.CLAUDE / "projects").glob("*/memory")):
-        yield settings.project_name(d), d
+        yield settings.project_name(d), sorted(d.glob("*.md"))
+
+
+WIKI = re.compile(r"\[\[([\w-]+)(?:\|([^\]]+))?\]\]")  # [[page]] or [[page|shown text]]
 
 
 def read(group, path):
@@ -56,7 +60,7 @@ def read(group, path):
         title=field("title") or title, cat=cat, area=cat[1] if cat[0] == "Projects" and len(cat) > 1 else cat[0],
         depends=[s.strip() for s in field("depends").strip("[]").split(",") if s.strip()],
         date=field("updated|modified")[:10] or time.strftime("%Y-%m-%d", time.localtime(path.stat().st_mtime)),
-        body=body,
+        body=body, infobox=field("infobox"), sessions=[s.strip() for s in field("sessions").split(",") if s.strip()], project=field("project"), portal=field("portal"),
     )
 
 
@@ -73,7 +77,7 @@ def connect(pages):
     """Map (from, to) to 2 when `to` depends on `from`, or to 1 for a plain [[link]]."""
     edges = {(q["id"], p["id"]): 2 for p in pages for s in p["depends"] if (q := find(s, p["group"], pages))}
     for p in pages:
-        for s in re.findall(r"\[\[([\w-]+)\]\]", p["body"]):
+        for s in (m[0] for m in WIKI.findall(p["body"])) if p["group"] != "Sessions" else []:
             q = find(s, p["group"], pages)
             if q and q is not p and (q["id"], p["id"]) not in edges:
                 edges.setdefault((p["id"], q["id"]), 1)
@@ -112,7 +116,13 @@ def render(p, pages, missing, docs=None):
 
     body = re.sub(r"\n(?=\*\*(?:Why|How to apply):\*\*)", "\n\n", NOTE_DEF.sub("", p["body"]))
     out = re.sub(r"<li>([^<]*?)\[\^([\w-]+)\](:[^\n]*?)?</li>", entry, MD.render(body))
-    out = re.sub(r"\[\[([\w-]+)\]\]", lambda m: link(q) if (q := find(m[1], p["group"], pages)) else f'<span class="red">{m[1]}</span>', out)
+    def wiki(m):
+        q = find(m[1], p["group"], pages)
+        text = m[2] or e(q["title"] if q else m[1])
+        return f'<a href="#{e(q["id"])}" title="{e(q["title"])}">{text}</a>' if q else f'<span class="red">{text}</span>'
+
+    out = re.sub(r"<code[^>]*>.*?</code>|" + WIKI.pattern, lambda m: m[0] if m[0].startswith("<code") else wiki(m), out, flags=re.S)
+    out = re.sub(r"<p>((?:Main article|Main articles|See also):.*?)</p>", r'<p class="hatnote">\1</p>', out)
     order = []
 
     def mark(m):
@@ -136,9 +146,6 @@ def render(p, pages, missing, docs=None):
         return f'<h2 id="{e(p["id"])}:s{len(heads)}">{m[1]}</h2>'
 
     out = re.sub(r"<h2>(.*?)</h2>", head, out)
-    if len(heads) > 2:
-        items = "".join(f'<li><a href="#{e(p["id"])}:s{n}">{re.sub("<.*?>", "", h)}</a></li>' for n, h in enumerate(heads, 1))
-        out = f'<details class="toc" open><summary>Contents</summary><ol>{items}</ol></details>{out}'
     return out
 
 
@@ -149,13 +156,27 @@ def article(p, pages, missing, edges, docs=None):
         "Needed by": [by[b] for (a, b), kind in edges.items() if a == p["id"] and kind == 2],
         "Related": [by[b if a == p["id"] else a] for (a, b), kind in edges.items() if p["id"] in (a, b) and kind == 1],
     }
+    if p["kind"] == "article":
+        rows = {}
     near = "".join(f'<tr><th>{name}</th><td>{"<br>".join(map(link, qs))}</td></tr>' for name, qs in rows.items() if qs)
     small = f'<tr><td colspan="2" class="pic"><canvas class="graph" data-id="{e(p["id"])}" tabindex="-1" role="img" aria-label="Graph of connected pages"></canvas></td></tr>' if near else ""
-    info = (f'<table class="info"><tr><th colspan="2" class="top">{e(p["title"])}</th></tr>{small}{near}<tr><th>Type</th><td>{e(p["kind"])}</td></tr>'
-            f'<tr><th>Scope</th><td>{e(p["group"])}</td></tr><tr><th>Updated</th><td>{e(p["date"])}</td></tr></table>')
-    crumbs = " › ".join(f'<a href="#Category:{e(c)}">{e(c)}</a>' if c == p["area"] else e(c) for c in p["cat"])
+    def fact(m):
+        q = find(m[1], p["group"], pages)
+        if not q:
+            return m[2] or m[1]
+        return f'<a href="#{e(q["id"])}" title="{e(q["desc"])}">{m[2] or e(q["title"])}</a>'
+
+    extra = "".join(f"<tr><th>{e(k.strip())}</th><td>{WIKI.sub(fact, e(v.strip()))}</td></tr>"
+                    for k, _, v in (x.partition("=") for x in p["infobox"].split(";")) if v)
+    mine = sorted((q for q in pages if q["group"] == "Sessions" and q["project"] in p["sessions"]), key=lambda q: q["date"], reverse=True)
+    rows_ = "".join(f'<li>{q["date"]} {link(q)}</li>' for q in mine)
+    talk = f'<h2 id="{e(p["id"])}:talk">Sessions</h2><ul class="cols">{rows_}</ul>' if mine else ""
+    meta = "" if p["kind"] == "article" else f'<tr><th>Type</th><td>{e(p["kind"])}</td></tr><tr><th>Scope</th><td>{e(p["group"])}</td></tr>'
+    info = (f'<table class="info"><tr><th colspan="2" class="top">{e(p["title"])}</th></tr>{extra}{small}{near}{meta}'
+            f'<tr><th>Updated</th><td>{e(p["date"])}</td></tr></table>')
+    crumbs = " › ".join(f'<a href="#Category:{e(c)}">{e(c)}</a>' if c == p["area"] != "Sessions" else e(c) for c in p["cat"])
     return (f'<article id="{e(p["id"])}"><h1>{e(p["title"])}</h1><p class="from">From Memorypedia. Category: {crumbs}</p>'
-            f'{info}<p class="lead">{e(p["desc"])}</p>{render(p, pages, missing, docs)}</article>')
+            f'{info}<p class="lead{" hide" if p["kind"] in ("article", "session") else ""}">{e(p["desc"])}</p>{render(p, pages, missing, docs)}{talk}</article>')
 
 
 def figure(root, colors, label, few=False):
@@ -180,7 +201,7 @@ def tree(pages, depth=0):
     out = "".join(f"<li>{link(p)}</li>" for p in pages if len(p["cat"]) == depth)
     for name in dict.fromkeys(p["cat"][depth] for p in pages if len(p["cat"]) > depth):
         inside = [p for p in pages if len(p["cat"]) > depth and p["cat"][depth] == name]
-        is_open = " open" if depth < 2 and "Projects" not in inside[0]["cat"][:1] else ""
+        is_open = " open" if depth < 2 and inside[0]["cat"][0] not in ("Projects", "Sessions") else ""
         out += f"<li><details{is_open}><summary>{e(name)} ({len(inside)})</summary>{tree(inside, depth + 1)}</details></li>"
     return f"<ul>{out}</ul>"
 
@@ -217,6 +238,10 @@ figcaption{border-top:1px solid #a2a9b1;padding:6px 10px;font-size:12.5px}.tip{m
 .green{background:#f5fffa;border-color:#cef2e0!important}.green h2{background:#cef2e0;border-color:#a3bfb1}
 .blue{background:#f5faff;border-color:#cedff2!important}.blue h2{background:#cedff2;border-color:#a3b0bf}
 .boxes ul{margin:0;padding-left:20px}.boxes section:only-child{grid-column:1/-1}
+article{font-size:15.5px;line-height:1.65}.info,.refs{line-height:1.5}.hide{display:none}.hatnote{font-style:italic;padding-left:24px;margin:2px 0 10px}
+h3{font-size:17px;margin:16px 0 4px}#toc a{display:block;padding:3px 4px}#toc a.h3{padding-left:18px}#toc a.here{color:#202122;font-weight:bold}#toc b{display:block;border-bottom:1px solid #a2a9b1;margin-bottom:4px}#nav{margin-top:18px}
+#peek{position:absolute;z-index:9;width:320px;background:#fff;border:1px solid #a2a9b1;box-shadow:0 4px 18px #0003;padding:10px 14px;font-size:13.5px;pointer-events:none}#peek b{display:block;font-size:15px;margin-bottom:4px}
+.cols{columns:22em}.cols li{break-inside:avoid}article blockquote{margin:4px 0 10px;padding:4px 12px;border-left:3px solid #a2a9b1;background:#f8f9fa}
 sup{line-height:0}code{background:#f8f9fa;border:1px solid #eaecf0;padding:0 3px}.refs{font-size:13px;columns:30em}.refs li{break-inside:avoid;margin:0;padding:3px 0}
 li:target,sup:target{background:#eaf3ff}table:not(.info){border-collapse:collapse}table:not(.info) :is(td,th){border:1px solid #a2a9b1;padding:3px 8px}
 @media(max-width:800px){header,.wrap{padding-left:12px;padding-right:12px}header{gap:12px}.wrap{display:block}aside{position:static;max-height:none;margin-top:24px;border-top:1px solid #a2a9b1}
@@ -302,9 +327,25 @@ if(document.fullscreenElement)document.exitFullscreen();
 if(text)find(text);if(document.activeElement!==q)q.value=text||'';
 const el=document.getElementById(text?'search':id)||document.getElementById('main'),art=el.closest('article');
 arts.forEach(a=>a.style.display=a===art?'block':'none');document.title=art.querySelector('h1').textContent+' - Memorypedia';
-side.forEach(a=>{const now=a.getAttribute('href')==='#'+art.id;a.classList.toggle('now',now);if(now){a.setAttribute('aria-current','page');for(let d=a;d=d.parentElement.closest('details');)d.open=true}else a.removeAttribute('aria-current')});
-graph(art.querySelector('.graph'));if(el===art)scrollTo(0,0);else el.scrollIntoView()}
-onhashchange=go;go();
+side.forEach(a=>{const now=a.getAttribute('href')==='#'+art.id;a.classList.toggle('now',now);if(now){a.setAttribute('aria-current','page');for(let d=a;(d=d.parentElement.closest('details'))&&d.id!=='nav';)d.open=true}else a.removeAttribute('aria-current')});
+graph(art.querySelector('.graph'));contents(art);if(el===art)scrollTo(0,0);else el.scrollIntoView()}
+arts.forEach(a=>a.querySelectorAll('h2:not([id]),h3').forEach((h,i)=>h.id=a.id+':h'+i));
+function contents(art){const list=[...art.querySelectorAll('h2,h3')].filter(h=>!h.closest('.boxes,figure'));
+const item=(href,text,cls)=>{const a=document.createElement('a');a.href=href;a.textContent=text;a.className=cls;return a};
+const head=document.createElement('b');head.textContent='Contents';
+toc.replaceChildren(...(list.length?[head,item('#'+art.id,'(Top)','here'),...list.map(h=>item('#'+h.id,h.textContent,h.tagName.toLowerCase()))]:[]))}
+addEventListener('scroll',()=>{const links=[...toc.querySelectorAll('a')];let now=links[0];
+for(const a of links.slice(1)){const h=document.getElementById(a.getAttribute('href').slice(1));if(h&&h.getBoundingClientRect().top<90)now=a}
+links.forEach(a=>a.classList.toggle('here',a===now))},{passive:true});
+// preview of the linked page, as on Wikipedia
+addEventListener('mouseover',ev=>{const a=ev.target.closest('article a');const to=a&&document.getElementById(decodeURIComponent((a.getAttribute('href')||'').slice(1)));
+if(!to||to.tagName!=='ARTICLE'||!to.id.includes('/')){peek.hidden=true;return}
+const first=to.querySelector(':scope>p:not(.from):not(.lead):not(.hatnote)'),lead=to.querySelector('.lead:not(.hide)');
+const name=document.createElement('b');name.textContent=to.querySelector('h1').textContent;
+const text=(lead||first||{textContent:''}).textContent.replace(/\\[\\d+\\]/g,'');
+peek.replaceChildren(name,text.length>260?text.slice(0,260)+' …':text);peek.hidden=false;
+const r=a.getBoundingClientRect();peek.style.left=Math.min(r.left+scrollX,document.documentElement.clientWidth-350)+'px';peek.style.top=r.bottom+scrollY+6+'px'});
+onhashchange=()=>{peek.hidden=true;go()};go();
 onclick=ev=>{const a=ev.target.closest('a');if(a?.hash&&a.hash===location.hash)go()};
 q.oninput=()=>{const to=q.value.trim()?'#search:'+encodeURIComponent(q.value.trim()):'#main';if(location.hash.startsWith('#search:'))location.replace(to);else location.hash=to};
 q.onkeydown=ev=>{if(ev.key==='Enter'&&results.firstChild&&location.hash.startsWith('#search:')){q.blur();results.querySelector('a').click()}};
@@ -314,19 +355,20 @@ onkeydown=ev=>{if(ev.key==='/'&&document.activeElement!==q){ev.preventDefault();
 
 def page(docs=None):
     """The whole reader as HTML. With `docs`, links open through the server and are collected there."""
-    pages = [read(g, f) for g, d in sources() for f in sorted(d.glob("*.md")) if f.name not in ("MEMORY.md", "index.md") and f.is_file()]
+    pages = [read(g, f) for g, files in sources() for f in files if f.name not in ("MEMORY.md", "index.md") and f.is_file()]
     pages.sort(key=lambda p: (p["cat"][0] == "Projects", p["cat"], p["title"]))
     missing = []
     edges = connect(pages)
-    areas = list(dict.fromkeys(p["area"] for p in pages))
+    notes_ = [p for p in pages if p["group"] != "Sessions"]
+    areas = list(dict.fromkeys(p["area"] for p in notes_))
     colors = {a: COLORS[i % len(COLORS)] for i, a in enumerate(areas)}
     articles = "".join(article(p, pages, missing, edges, docs) for p in pages) + "".join(category(a, pages, colors) for a in areas)
     nodes = [[f"Category:{a}", a, c, f"Category with {sum(p['area'] == a for p in pages)} pages", 1] for a, c in colors.items()]
-    nodes += [[p["id"], p["title"], colors[p["area"]], p["desc"], 0] for p in pages]
-    lines = [[f"Category:{p['area']}", p["id"], 0] for p in pages] + [[*pair, kind] for pair, kind in edges.items()]
+    nodes += [[p["id"], p["title"], colors[p["area"]], p["desc"], 0] for p in notes_]
+    lines = [[f"Category:{p['area']}", p["id"], 0] for p in notes_] + [[*pair, kind] for pair, kind in edges.items()]
     data = json.dumps([nodes, lines]).replace("<", "\\u003c")
     recent = ""
-    for date, group in groupby(sorted(pages, key=lambda p: p["date"], reverse=True)[:10], key=lambda p: p["date"]):
+    for date, group in groupby(sorted(notes_, key=lambda p: p["date"], reverse=True)[:10], key=lambda p: p["date"]):
         recent += f'<h3>{e(date)}</h3><ul>{"".join(f"""<li>{link(p)} <small>{e(p["desc"])}</small></li>""" for p in group)}</ul>'
     inbox = settings.folder(settings.load(), "inbox")
     drive = ""
@@ -334,8 +376,10 @@ def page(docs=None):
         waiting = [f.name for f in inbox.glob("*") if f.is_file()]
         items = f'<ul>{"".join(f"<li>{e(n)}</li>" for n in waiting)}</ul>' if waiting else "<p>Nothing to file.</p>"
         drive = f'<section class="blue"><h2>Waiting in the inbox</h2>{items}</section>'
+    overview = "".join(f'<li>{link(p)}: {e(p["desc"])}</li>' for p in ([p for p in notes_ if p["portal"]] or [p for p in notes_ if p["kind"] == "article"]))
     main_page = (f'<article id="main"><h1>Main Page</h1><div class="hello"><b>Welcome to <a href="#main">Memorypedia</a>,</b><br>the shared memory of your agents. '
-                 f'{len(pages)} articles in {len(areas)} {"category" if len(areas) == 1 else "categories"}.</div>{figure("", colors, "Graph of all pages")}'
+                 f'{len(notes_)} articles and {len(pages) - len(notes_)} sessions in {len(areas)} {"category" if len(areas) == 1 else "categories"}.</div>{figure("", colors, "Graph of all pages")}'
+                 f'<h2>Overview articles</h2><ul>{overview}</ul>'
                  f'<div class="boxes"><section class="green"><h2>Recently changed</h2>{recent}</section>'
                  f'{drive}</div></article>')
     search = '<article id="search"><h1>Search results</h1><p class="from" id="count" role="status"></p><ul id="results"></ul></article>'
@@ -344,7 +388,7 @@ def page(docs=None):
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; connect-src \'self\'">'
         f'<title>Memorypedia</title><style>{STYLE}</style><header><a class="logo" href="#main">Memorypedia</a>'
         '<input id="q" aria-label="Search" type="search" placeholder="Search Memorypedia (press /)"></header>'
-        f'<div class="wrap"><main>{main_page}{search}{articles}</main><aside><a href="#main">Main page</a>{tree(pages)}</aside></div>'
+        f'<div class="wrap"><main>{main_page}{search}{articles}</main><aside><nav id="toc" aria-label="Contents"></nav><details id="nav"><summary>All pages</summary><a href="#main">Main page</a>{tree(pages)}</details></aside><div id="peek" hidden></div></div>'
         f'<script>const [NODES,EDGES]={data};{GRAPH}{SCRIPT}{CLICK if docs is not None else ""}</script>'
     ), missing, len(pages)
 
@@ -442,6 +486,8 @@ def main():
         return serve()
     text, missing, count = page()
     OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.touch(mode=0o600)
+    OUT.chmod(0o600)  # holds the session pages
     OUT.write_text(text, encoding="utf-8")
     print(f"{count} pages -> {OUT}")
     for item in missing:

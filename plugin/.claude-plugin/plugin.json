@@ -1,1 +1,1 @@
-{ "name": "memorypedia", "version": "0.2.1", "description": "Shared memory for Claude Code sessions, readable like a wiki.", "license": "MIT", "author": { "name": "vogtflo" } }
+{ "name": "memorypedia", "version": "0.3.0", "description": "Shared memory for Claude Code sessions, readable like a wiki.", "license": "MIT", "author": { "name": "vogtflo" } }

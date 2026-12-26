@@ -1,4 +1,5 @@
 """Build Memorypedia, a local Wikipedia-style reader for shared and project memory."""
+import functools
 import hashlib
 import html
 import json
@@ -26,6 +27,8 @@ OUT = settings.W / "site/memorypedia.html"
 MD = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
 for rule in ("em_open", "em_close"):  # pages use * as multiply and glob, never as italics
     MD.add_render_rule(rule, lambda self, t, i, o, e: t[i].markup)
+# most of the build time, and the server builds again on every reload
+markdown = functools.lru_cache(maxsize=2000)(MD.render)
 assert "a*b*c" in MD.render("a*b*c") and "<script>" not in MD.render("<script>")
 NOTE_DEF = re.compile(r"^\[\^([\w-]+)\]:\s*\[(.+?)\]\(<?(.+?)>?\)\s*$", re.M)
 COLORS = ["#d9822b", "#d33", "#14866d", "#36c", "#6b4ba1", "#72777d", "#ac6600", "#c2408c"]
@@ -115,7 +118,7 @@ def render(p, pages, missing, docs=None):
         return f"<li>{cite(m[2])}{m[3] or ''}</li>" if same else m[0]
 
     body = re.sub(r"\n(?=\*\*(?:Why|How to apply):\*\*)", "\n\n", NOTE_DEF.sub("", p["body"]))
-    out = re.sub(r"<li>([^<]*?)\[\^([\w-]+)\](:[^\n]*?)?</li>", entry, MD.render(body))
+    out = re.sub(r"<li>([^<]*?)\[\^([\w-]+)\](:[^\n]*?)?</li>", entry, markdown(body))
     def wiki(m):
         q = find(m[1], p["group"], pages)
         text = m[2] or e(q["title"] if q else m[1])
@@ -478,6 +481,7 @@ def show():
             if url := running():
                 break
     if not url:
+        build()
         sys.exit(f"could not start the server, open {OUT}")
     try:
         webbrowser.get()
@@ -488,9 +492,8 @@ def show():
                      stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True)
 
 
-def main():
-    if "--serve" in sys.argv:
-        return serve()
+def build():
+    """Write the static file."""
     text, missing, count = page()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.touch(mode=0o600)
@@ -499,8 +502,14 @@ def main():
     print(f"{count} pages -> {OUT}")
     for item in missing:
         print("missing source:", item)
+
+
+def main():
+    if "--serve" in sys.argv:
+        return serve()
     if "--open" in sys.argv:
-        show()
+        return show()  # the server builds the page, a second build here would double the wait
+    build()
 
 
 if __name__ == "__main__":

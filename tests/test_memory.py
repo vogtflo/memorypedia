@@ -203,6 +203,38 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cut.endswith("\n```") and cut.count("```") == 2, cut
     assert clean("## Head", 500) == "**Head**"
 
+    for said, hidden in (("Authorization: Basic dXNlcjpodW50ZXIy", "dXNl"), ("curl -s -u admin:x9x9x9 https://x", "x9x9"),
+                         ('curl --user "admin:x9x9x9" x', "x9x9"), ("my pw: x9x9x9", "x9x9"), ("Passwort ist x9x9x9", "x9x9"),
+                         ('"Authorization": "Basic dXNlcjpodW50ZXIy"', "dXNl"), ("curl https://x \\\n  -su admin:x9x9x9", "x9x9"),
+                         ("curl -uadmin:x9x9x9 x", "x9x9"), ('curl -u admin:"x9x9x9" x', "x9x9"), ("curl -u 'admin:my x9x9x9' x", "x9x9"),
+                         ("DB_PW=x9x9x9", "x9x9"), ("a@b.com-c@d.com", "c@d"), ("a@b.de.c@d.de", "c@d")):
+        assert hidden not in clean(said, 500), said
+    assert clean("pw = 3.2 MPa", 500) == "pw = 3.2 MPa"
+    start = time.time()
+    clean("a" * 150000, 500)
+    clean("curl https://example.com/ " * 6000, 500)
+    assert time.time() - start < 5, "masking a long paste is slow"
+
+    import settings
+    for name in ("Client-Work", "client work", "~/code/client-work", "~/Documents/code/client-work", "~/documents/code/client-work", "Documents/code/client-work", "client_work"):
+        assert settings.skipped({"skip_projects": [name]}, "code-client-work"), name
+    for name in ("", "~", "~nosuchuser", "other"):
+        assert not settings.skipped({"skip_projects": [name]}, "code-client-work"), name
+
+    # A page older than the script is written again, so better masking reaches it.
+    (memory / "config.json").write_text('{"sessions": true}')
+    old_page = memory / "sessions/session-11111111.md"
+    old_page.write_text("old masking")
+    os.utime(log.parent / "11111111.jsonl", (0, 0))
+    os.utime(old_page, (1, 1))
+    orphan = memory / "sessions/session-orphan00.md"
+    orphan.write_text("curl -u a:x9x9x9 x")
+    os.utime(orphan, (1, 1))
+    run(home, "sessions.py")
+    assert old_page.read_text() != "old masking"
+    assert "x9x9x9" not in orphan.read_text()
+    orphan.unlink()
+
     (memory / "index.md").write_text("- [c](c.md)\n")
     (memory / "c.md").write_text("```toml\n[[bin]]\n```\n")
     assert "[[bin]]" not in run(home, "memory_care.py")

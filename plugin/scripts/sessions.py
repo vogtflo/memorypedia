@@ -9,15 +9,22 @@ sys.path.insert(0, str(Path(__file__).parent))
 import settings
 
 OUT = settings.W / "sessions"
+# "curl ... -u ", over continued lines. Bounded, so a long line stays fast.
+CURL = r"(?i)(\bcurl\b(?:[^\n\\]|\\\n|\\.){0,300}?\s(?:-[a-z]*u|--user)[ \t=]*"
 SECRET = [
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*|\Z)", "[private key]"),
     (r"(?<![A-Za-z0-9])(?:sk|gh[pousr]|github_pat|glpat|xox[abp])[-_][A-Za-z0-9_-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}", "[secret]"),
     (r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.-]{10,}", "[secret]"),
     (r"(?i)\b(bearer\s+)[\w.~+/=-]{16,}", r"\1[secret]"),
+    (r"""(?i)\b(authorization["'*`:= \t]{1,8}basic[ \t]+)(?!\[)[\w+/=-]+""", r"\1[secret]"),
+    (CURL + r"""(["'])[^\s:"']+:)(?!\[)(?:(?!\2)[^\n])+""", r"\1[secret]"),  # quoted, spaces allowed
+    (CURL + r"""[^\s:"']+:)(?!\[)(?:"[^"\n]*"|'[^'\n]*'|[^\s"']+)""", r"\1[secret]"),
+    # "pw" is also a variable name, so a plain number stays
+    (r"(?i)((?<![a-z])pw(?:\s*[:=]\s*|\s+(?:is|ist)\s+))(?!\[|[\d.,]+(?:\s|$))\S+", r"\1[secret]"),
     (r"(://)[^/\s:@]+:[^/\s@]+@", r"\1[secret]@"),
-    (r"""(?i)((?:password|passwort|passwd|pwd|token|secret|api[_-]?key|access[_-]?key)(?:[_-]\w+)?["'*`]{0,3}(?:\s*[:=]\s*|\s+is(?:\s*:)?\s+)(?:[*_]{1,3}\s+)?)(?!\[)(?:"[^"\n]*"|'[^'\n]*'|\S+)""", r"\1[secret]"),
+    (r"""(?i)((?:password|passwort|passwd|pwd|token|secret|api[_-]?key|access[_-]?key)(?:[_-]\w+)?["'*`]{0,3}(?:\s*[:=]\s*|\s+(?:is|ist)(?:\s*:)?\s+)(?:[*_]{1,3}\s+)?)(?!\[)(?:"[^"\n]*"|'[^'\n]*'|\S+)""", r"\1[secret]"),
     (r"(?i)(--(?:password|passwd|token|secret|api[_-]?key|access[_-]?key)[ \t]+)(?![-\[])\S+", r"\1[secret]"),
-    (r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}", "[email]"),
+    (r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}", "[email]"),
     (r"\+\d[\d ()/-]{8,}\d", "[phone]"),
 ]
 LONG = re.compile(r"[A-Za-z0-9+/_=-]{40,}")
@@ -30,12 +37,16 @@ def long_string(m):
     return s if path else "[long string]"
 
 
+def mask(text):
+    for pattern, new in SECRET:
+        text = re.sub(pattern, new, text)
+    return LONG.sub(long_string, text)
+
+
 def clean(text, limit):
     text = text.encode("utf-8", "replace").decode("utf-8")  # half an emoji must not stop the export
     text = re.sub(r"<(system-reminder|pasted_content|task-notification|agent-message|command-\w+|local-command-\w+)\b.*?</\1[^>]*>", "", text, flags=re.S)
-    for pattern, new in SECRET:
-        text = re.sub(pattern, new, text)
-    text = LONG.sub(long_string, text)
+    text = mask(text)
     text = text.replace("[[", "[ [").replace("[^", "[ ^")
     text = text.strip()
     if len(text) > limit:
@@ -91,7 +102,8 @@ def main():
         if settings.skipped(config, project):
             continue
         page = OUT / f"session-{path.stem[:8]}.md"
-        if page.exists() and page.stat().st_mtime >= path.stat().st_mtime:
+        # also renew after an update of this script, so better masking reaches old pages
+        if page.exists() and page.stat().st_mtime >= max(path.stat().st_mtime, Path(__file__).stat().st_mtime):
             continue
         try:
             title, date, talk = turns(path)
@@ -106,6 +118,10 @@ def main():
             part.replace(page)
         except Exception as err:
             failed.append(f"{path.name}: {err}")
+    # Pages without a transcript cannot be converted again, so mask their text.
+    for page in OUT.glob("session-*.md"):
+        if page.stat().st_mtime < Path(__file__).stat().st_mtime:
+            page.write_text(mask(page.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
     if failed:
         sys.exit(f"{len(failed)} session(s) not converted, first: {failed[0]}")
 

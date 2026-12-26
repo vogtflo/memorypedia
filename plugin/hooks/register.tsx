@@ -31,7 +31,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {below}
         <Box justifyContent="flex-end">
-          <Button key="wiki" plain label="Open Memorypedia" onPress={() => openWiki($)} />
+          <Button key="wiki" plain label="✦ Open Memorypedia ✦ " onPress={() => openWiki($)} />
         </Box>
       </Box>
     )

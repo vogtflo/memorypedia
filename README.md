@@ -58,7 +58,7 @@ All are optional, in `~/agent-memory/config.json`:
 | `inbox` | Report files that wait there to be filed. |
 | `mirror` | Copy the memory into this folder, for example a cloud folder. Nothing is deleted there. This includes the project notes of **all** your projects. |
 | `sessions` | `true` writes one page for each session to `~/agent-memory/sessions/`, with your prompts and the final answers. Off by default. |
-| `skip_projects` | Projects whose sessions are left out. |
+| `skip_projects` | Projects whose sessions are left out. Write a project name, a part of it, or the path of the project folder. Letter case does not matter. A parent folder such as `~/Documents` does not work. |
 
 If you switch `sessions` off or add a project to `skip_projects`, the wiki and the copy ignore those pages. The files in `~/agent-memory/sessions/` and older copies in `mirror` stay until you delete them. A deleted session page comes back at the next start while Claude Code still has the transcript. To keep it out, use `skip_projects`.
 

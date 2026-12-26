@@ -50,10 +50,20 @@ def project_name(memory_dir):
     return short or "home"
 
 
+def slug(name):
+    """A name or folder path in the form that project names have, so spelling cannot undo an exclusion."""
+    try:
+        path = Path(name).expanduser()
+        name = path.relative_to(H).as_posix() if path.is_relative_to(H) else name
+    except RuntimeError:  # ~unknownuser
+        pass
+    return re.sub(r"^documents(-|$)", "", re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"))
+
+
 def skipped(config, project):
     value = config.get("skip_projects", [])
     names = [value] if isinstance(value, str) else value if isinstance(value, list) else []
-    return any(isinstance(n, str) and n in project for n in names)
+    return any(isinstance(n, str) and (s := slug(n)) and s in slug(project) for n in names)
 
 
 def session_pages(config):

@@ -5,7 +5,7 @@ disable-model-invocation: true
 
 Set up Memorypedia with the user. Change only what they agree to.
 
-1. Run `python3 --version` (3.9 or newer is needed) and `python3 -c "import markdown_it"`. If something is missing, show the install command for this system (Debian or Ubuntu: `sudo apt install python3-markdown-it`, else `python3 -m pip install --user markdown-it-py`). Ask before you install. If it needs sudo, ask the user to run it with `!`.
+1. Run `python3 --version` (3.9 or newer is needed) and `python3 -c "import markdown_it"`. If something is missing, show the install command for this system (Debian or Ubuntu: `sudo apt install python3-markdown-it`, else `python3 -m pip install --user markdown-it-py`). Also check `pdftoppm` (Debian or Ubuntu: `poppler-utils`). It is optional and cuts figures out of cited papers. Ask before you install. If it needs sudo, ask the user to run it with `!`.
 2. Read `~/agent-memory/config.json` if it exists. Keep its keys unless the user changes them.
 3. Ask which optional features they want. Each one can be skipped. Do not guess paths.
    - `projects_dir`: folder that holds their projects. A project without a memory page is reported.

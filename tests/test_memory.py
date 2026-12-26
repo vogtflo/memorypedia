@@ -243,4 +243,58 @@ with tempfile.TemporaryDirectory() as tmp:
     (memory / "config.json").write_text('{"sessions": true}')
     run(home, "memorypedia.py")
     assert (memory / "site/memorypedia.html").read_text().count('<article id="Sessions/') == 200
+    # Figures: only PNG or JPEG files inside figures/ are embedded.
+    (memory / "figures").mkdir()
+    (memory / "figures/a b.png").write_bytes(b"PNGDATA")
+    (memory / "secret.png").write_bytes(b"SECRET")
+    (memory / "fig.md").write_text("![Cell size[^k]](<figures/a b.png>)\n\n![x](figures/../secret.png)\n\n![y](https://example.com/y.png)\n\n[^k]: [Paper](<~/nothing.pdf>)\n")
+    (memory / "config.json").write_text('{"mirror": "~/mirror"}')
+    run(home, "memory_care.py")
+    html = (memory / "site/memorypedia.html").read_text()
+    assert "data:image/png;base64,UE5HREFUQQ==" in html and "U0VDUkVU" not in html and 'src="https://' not in html
+    assert '<figcaption>Cell size<sup' in html and 'alt="Cell size"' in html
+    assert (home / "mirror/memorypedia/agent-memory/figures/a b.png").exists()
+
+    # Pictures: stored once, no link in hidden text, refused files are named, links out and large files stay out.
+    (memory / "figures/big.png").write_bytes(b"x" * 1_500_001)
+    if os.name == "posix":
+        (memory / "figures/out.png").symlink_to(memory / "secret.png")
+    (memory / "fig.md").write_text("![See [[art]]](<figures/a b.png>)\n\n![again](<figures/a b.png>)\n\n![big](figures/big.png)\n\n![out](figures/out.png)\n")
+    run(home, "memorypedia.py")
+    html = (memory / "site/memorypedia.html").read_text()
+    assert html.count("UE5HREFUQQ==") == 1 and html.count('data-fig="0"') == 2 and 'alt="See art"' in html
+    assert html.count("(picture not found or too large)") >= 2 and "U0VDUkVU" not in html
+
+    # Review: no tags inside alt, other path spellings work, web images stay links, the session start names lost pictures.
+    (memory / "x onload=y.md").write_text("![q[^[^a]k]](<figures/a b.png>)\n\n[^k]: [K](<~/nothing.pdf>)\n")
+    (memory / "fig.md").write_text("![h](<~/agent-memory/figures/a b.png>)\n\n![d](<./figures/a b.png>)\n\n![web](https://example.com/y.png)\n\n![big](figures/big.png)\n")
+    out = run(home, "memory_care.py")
+    assert "above 1.5 MB: figures/big.png" in out, out
+    html = (memory / "site/memorypedia.html").read_text()
+    assert not re.search(r'alt="[^"]*<', html) and 'data-fig="0" alt="h"' in html and 'data-fig="0" alt="d"' in html
+    assert '<a href="https://example.com/y.png"' in html
+    (memory / "x onload=y.md").unlink()
+
+    # A page that cannot be read gives an error text in the browser, not an empty reply.
+    if os.name == "posix" and os.geteuid():
+        (memory / "locked.md").write_text("x")
+        (memory / "locked.md").chmod(0)
+        state = memory / "site/.server"
+        state.unlink(missing_ok=True)
+        env = {**os.environ, "HOME": str(home), "PYTHONUSERBASE": site}
+        server = subprocess.Popen([sys.executable, str(SCRIPTS / "memorypedia.py"), "--serve"], env=env)
+        try:
+            for _ in range(100):
+                if state.exists() and state.read_text():
+                    break
+                time.sleep(0.1)
+            try:
+                urllib.request.urlopen(json.loads(state.read_text())["url"])
+                raise AssertionError("no error")
+            except urllib.error.HTTPError as err:
+                assert err.code == 500 and b"could not build" in err.read()
+        finally:
+            server.terminate()
+            server.wait()
+            (memory / "locked.md").unlink()
 print("ok")

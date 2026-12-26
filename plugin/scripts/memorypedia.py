@@ -1,4 +1,5 @@
 """Build Memorypedia, a local Wikipedia-style reader for shared and project memory."""
+import base64
 import functools
 import hashlib
 import html
@@ -9,6 +10,7 @@ import secrets
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 from itertools import groupby
@@ -24,15 +26,43 @@ except ImportError:
     sys.exit("missing Python package markdown-it-py: run `sudo apt install python3-markdown-it`, or see the README")
 
 OUT = settings.W / "site/memorypedia.html"
-MD = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
+MD = MarkdownIt("commonmark", {"html": False}).enable("table")
 for rule in ("em_open", "em_close"):  # pages use * as multiply and glob, never as italics
     MD.add_render_rule(rule, lambda self, t, i, o, e: t[i].markup)
+
+
+def image(self, tokens, i, options, env):
+    """A figure with its caption. The file is embedded later, so the cache never holds an old one."""
+    caption = tokens[i].content
+    src = tokens[i].attrGet("src")
+    if src.startswith(("http://", "https://")):  # never loaded, only linked
+        return f'<a href="{e(src)}" target="_blank" rel="noreferrer">{e(caption) or e(src)}</a>'
+    if not src.startswith(("figures/", "./figures/", "~/agent-memory/figures/")):
+        return e(caption)
+    alt = e(WIKI.sub(lambda m: m[2] or m[1], re.sub(r"\[\^[\w-]+\]", "", caption))).replace("[", "&#91;")  # later passes must not add tags inside an attribute
+    return f'<figure class="paper"><img src="fig:{e(tokens[i].attrGet("src"))}" alt="{alt}"><figcaption>{e(caption)}</figcaption></figure>'
+
+
+MD.add_render_rule("image", image)
 # most of the build time, and the server builds again on every reload
 markdown = functools.lru_cache(maxsize=2000)(MD.render)
 assert "a*b*c" in MD.render("a*b*c") and "<script>" not in MD.render("<script>")
 NOTE_DEF = re.compile(r"^\[\^([\w-]+)\]:\s*\[(.+?)\]\(<?(.+?)>?\)\s*$", re.M)
 COLORS = ["#d9822b", "#d33", "#14866d", "#36c", "#6b4ba1", "#72777d", "#ac6600", "#c2408c"]
 e = html.escape
+MAX_FIGURE = 1_500_000  # bytes per picture
+# shortcut: all pictures are in one HTML file, serve them one by one above about 50 MB
+
+
+def embed(src):
+    """Data URL of a PNG or JPEG in ~/agent-memory/figures, else None. Pages cannot embed other files."""
+    try:
+        path = (settings.W / Path(urllib.parse.unquote(html.unescape(src))).expanduser()).resolve()
+        kind = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}.get(path.suffix.lower())
+        if kind and path.is_relative_to((settings.W / "figures").resolve()) and path.stat().st_size <= MAX_FIGURE:
+            return f"data:image/{kind};base64,{base64.b64encode(path.read_bytes()).decode()}"
+    except (OSError, RuntimeError, ValueError):  # RuntimeError: symlink loop before Python 3.13
+        pass
 
 
 def sources():
@@ -126,6 +156,15 @@ def render(p, pages, missing, docs=None):
 
     out = re.sub(r"<code[^>]*>.*?</code>|" + WIKI.pattern, lambda m: m[0] if m[0].startswith("<code") else wiki(m), out, flags=re.S)
     out = re.sub(r"<p>((?:Main article|Main articles|See also):.*?)</p>", r'<p class="hatnote">\1</p>', out)
+    def figure_file(m):
+        data = embed(m[1])
+        if data:
+            return f'<img src="{data}" alt="{m[2]}">'
+        missing.append(f"{p['id']}: figure {html.unescape(m[1])} (not a PNG or JPEG in figures/, or too large)")
+        return '<span class="red">(picture not found or too large)</span>'
+
+    out = re.sub(r'<img src="fig:([^"]*)" alt="([^"]*)">', figure_file, out)
+    out = re.sub(r'<p>((?:<figure class="paper">(?:(?!</figure>).)*</figure>\s*)+)</p>', r"\1", out, flags=re.S)
     order = []
 
     def mark(m):
@@ -227,6 +266,7 @@ article li{margin:3px 0}small{font-size:12px;color:#54595d}
 .info{float:right;width:300px;margin:0 0 12px 20px;background:#f8f9fa;border:1px solid #a2a9b1;border-collapse:collapse;font-size:12.5px;line-height:1.5}
 .info th,.info td{padding:3px 8px;vertical-align:top;text-align:left}.info th{white-space:nowrap}
 .info .top{background:#eaecf0;padding:6px;text-align:center;font-size:14px;white-space:normal}.info .pic{padding:0}
+figure.paper{display:table;margin:12px 0;padding:6px}figure.paper img{display:block;max-width:min(620px,80vw);max-height:460px}figure.paper figcaption{display:table-caption;caption-side:bottom;border:0;padding:4px 6px}
 .lead{font-size:15px;margin-top:0}.red{color:#d73333}
 .graph{display:block;width:100%;height:220px;background:#fff;touch-action:pan-y;outline-offset:-2px}
 figure{position:relative;margin:12px 0;border:1px solid #a2a9b1;background:#f8f9fa}
@@ -373,6 +413,8 @@ def page(docs=None):
     areas = list(dict.fromkeys(p["area"] for p in notes_))
     colors = {a: COLORS[i % len(COLORS)] for i, a in enumerate(areas)}
     articles = "".join(article(p, pages, missing, edges, docs) for p in pages) + "".join(category(a, pages, colors) for a in areas)
+    figs = {}  # a picture used on two pages is stored once
+    articles = re.sub(r'src="(data:image/[^"]+)"', lambda m: f'data-fig="{figs.setdefault(m[1], len(figs))}"', articles)
     nodes = [[f"Category:{a}", a, c, f"Category with {sum(p['area'] == a for p in pages)} pages", 1] for a, c in colors.items()]
     nodes += [[p["id"], p["title"], colors[p["area"]], p["desc"], 0] for p in notes_]
     lines = [[f"Category:{p['area']}", p["id"], 0] for p in notes_] + [[*pair, kind] for pair, kind in edges.items()]
@@ -395,11 +437,11 @@ def page(docs=None):
     search = '<article id="search"><h1>Search results</h1><p class="from" id="count" role="status"></p><ul id="results"></ul></article>'
     return (
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; connect-src \'self\'">'
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; connect-src \'self\'">'
         f'<title>Memorypedia</title><style>{STYLE}</style><header><a class="logo" href="#main">Memorypedia</a>'
         '<input id="q" aria-label="Search" type="search" placeholder="Search Memorypedia (press /)"></header>'
         f'<div class="wrap"><main>{main_page}{search}{articles}</main><aside><nav id="toc" aria-label="Contents"></nav><details id="nav"><summary>All pages</summary><a href="#main">Main page</a>{tree(pages)}</details></aside><div id="peek" hidden></div></div>'
-        f'<script>const [NODES,EDGES]={data};{GRAPH}{SCRIPT}{CLICK if docs is not None else ""}</script>'
+        f'<script>const [NODES,EDGES]={data},FIGS={json.dumps(list(figs))};document.querySelectorAll("img[data-fig]").forEach(i=>i.src=FIGS[i.dataset.fig]);{GRAPH}{SCRIPT}{CLICK if docs is not None else ""}</script>'
     ), missing, len(pages)
 
 
@@ -439,7 +481,11 @@ def serve():
                 return self.reply(204)
             if self.path != f"/{token}/":
                 return self.reply(404)
-            self.reply(200, page(docs)[0].encode())
+            try:
+                body = page(docs)[0].encode("utf-8", "replace")
+            except Exception as err:  # else the browser only shows an empty reply
+                return self.reply(500, e(f"Memorypedia could not build the page: {err}").encode())
+            self.reply(200, body)
 
         def do_POST(self):
             prefix = f"/{token}/open/"

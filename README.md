@@ -5,7 +5,7 @@ A shared memory for Claude Code. What one session learns, the next one knows. Yo
 - Markdown pages in `~/agent-memory`, loaded at each session start.
 - A check for dead links, missing files and pages that are not in the index.
 - A weekly local backup, and an order to clean up the memory once a week.
-- A wiki with Wikipedia-like articles: contents, links in the text, link previews, footnote sources, search and a graph. Open it with `/wiki` or the button above the prompt.
+- A wiki with Wikipedia-like articles: contents, links in the text, link previews, footnote sources, figures from cited papers, project screenshots, search and a graph. Open it with `/wiki` or the button above the prompt.
 - Optional: one page for each past session.
 
 An article with links, a fact box and its sessions (made-up example):
@@ -56,7 +56,7 @@ All are optional, in `~/agent-memory/config.json`:
 | `projects_dir` | Warn about a project folder that no `project-<name>.md` page names. |
 | `repos` | List the Markdown and LaTeX documents of these repositories in the memory. |
 | `inbox` | Report files that wait there to be filed. |
-| `mirror` | Copy the memory into this folder, for example a cloud folder. Nothing is deleted there. This includes the project notes of **all** your projects. |
+| `mirror` | Copy the memory into this folder, for example a cloud folder. This includes the pictures in `figures/`. Nothing is deleted there. This includes the project notes of **all** your projects. |
 | `sessions` | `true` writes one page for each session to `~/agent-memory/sessions/`, with your prompts and the final answers. Off by default. |
 | `skip_projects` | Projects whose sessions are left out. Write a project name, a part of it, or the path of the project folder. Letter case does not matter. A parent folder such as `~/Documents` does not work. |
 
@@ -72,7 +72,7 @@ The wiki opens in your default browser, or in the one that `BROWSER` names. Cite
 
 - The plugin adds rules and your memory index to each session. Claude then writes pages in `~/agent-memory` itself.
 - Text in the memory reaches all later sessions. Read what Claude saves from web pages and documents.
-- The weekly backup holds only the Markdown pages and project notes, on the same disk. It does not hold `sources/`. Set `mirror` for a second copy of everything.
+- The weekly backup holds only the Markdown pages and project notes, on the same disk. It does not hold `sources/` or `figures/`. Set `mirror` for a second copy of everything.
 
 ## Uninstall
 

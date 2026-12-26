@@ -18,6 +18,7 @@ STAMP = W / ".last-cleanup"
 CLAIM = W / ".cleanup-claimed"
 LOG = W / ".background-errors"
 BACKUPS = CLAUDE / "backups/memory-auto"
+FIGURE = re.compile(r"^!\[.*\]\(<?(figures/[^)>]+)>?\)", re.M)
 LINK = re.compile(r"\]\(<~/(.+?)>\)\s*$", re.M)
 RULES = """# Shared memory (~/agent-memory)
 - Save there what helps outside one repository: findings, facts about the user, this computer and tools. No secrets.
@@ -26,6 +27,7 @@ RULES = """# Shared memory (~/agent-memory)
 - Before you report a task as done, save new findings and decisions that a later session needs.
 - Write pages like Wikipedia articles (`type: article`): prose, subject in bold first, `##` sections, `[[page|shown text]]` links in the sentences, `Main article: [[page]]` under a section with its own page, `infobox: Key=Value; Key=Value` and `sessions: <project>` in the frontmatter.
 - When a page is new or changes, update the article that leads to it. A topic with several pages gets an overview article.
+- Add pictures to articles: key figures of cited papers (at most 3, cut from a `pdftoppm` page render), screenshots or result plots of projects. PNG or JPEG up to 1.5 MB in `~/agent-memory/figures/`, shown with `![what it shows, source[^key]](figures/name.png)` on its own line. Look at each picture first. Take a new screenshot only if the user agrees. No passwords, tokens or other people's data, and no paper figures in public repositories.
 - Open a page only when it is relevant. The index follows.
 """
 
@@ -127,6 +129,11 @@ def check():
             cited.add(H / target)
             if not (H / target).exists():
                 found.append(f"missing file in {p.name}: ~/{target}")
+    for p in pages:
+        for src in FIGURE.findall(read(p)) if p.parent == W else []:
+            path = W / src
+            if not (path.is_file() and path.stat().st_size <= 1_500_000):
+                found.append(f"picture in {p.name} is missing or above 1.5 MB: {src}")
     found += [f"source not cited by any page: {p}" for p in (W / "sources").rglob("*")
               if p.is_file() and p.suffix.lower() in (".pdf", ".docx", ".xlsx", ".pptx") and p not in cited]
     projects, inbox = settings.folder(config, "projects_dir"), settings.folder(config, "inbox")
@@ -169,7 +176,7 @@ def mirror():
         raise RuntimeError("mirror must be outside ~/agent-memory")
     if not root.is_dir():
         raise RuntimeError(f"{root} is missing, nothing was copied")
-    files = [(p, Path("agent-memory") / p.relative_to(W)) for p in [*W.glob("*.md"), *(W / "sources").rglob("*"), *settings.session_pages(settings.load())]]
+    files = [(p, Path("agent-memory") / p.relative_to(W)) for p in [*W.glob("*.md"), *(W / "sources").rglob("*"), *(p for p in (W / "figures").rglob("*") if not p.is_symlink()), *settings.session_pages(settings.load())]]
     files += [(p, Path("project-notes") / d.parent.name / p.name) for d in project_notes() for p in d.glob("*.md")]
     files += [(p, Path("archives") / p.name) for p in BACKUPS.glob("*.tgz")]
     for src, rel in files:

@@ -10,7 +10,7 @@ A shared memory for Claude Code. What one session learns, the next one knows. Yo
 
 An article with links, a fact box and its sessions (made-up example):
 
-![An article in Memorypedia](docs/wiki-article.png)
+![An article in Memorypedia with a picture](docs/wiki-article.png)
 
 The main page with the graph of all pages:
 
